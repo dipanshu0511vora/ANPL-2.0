@@ -1,0 +1,7 @@
+
+streamlit
+pandas
+supabase
+qrcode[pil]
+Pillow
+reportlab
