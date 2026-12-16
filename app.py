@@ -6,10 +6,13 @@ import io
 import re
 import hmac
 import secrets
+import smtplib
+import ssl
 
 from datetime import datetime
 from urllib.parse import quote
 from uuid import uuid4
+from email.message import EmailMessage
 from supabase import create_client
 from reportlab.pdfgen import canvas
 from reportlab.lib.pagesizes import A4
@@ -22,6 +25,7 @@ st.set_page_config(
     layout="wide"
 )
 
+
 # ---------------- CONFIGURATION ----------------
 
 SUPABASE_URL = st.secrets["SUPABASE_URL"]
@@ -33,13 +37,18 @@ ADMIN_PASSWORD = st.secrets["ADMIN_PASSWORD"]
 
 KIDS_MAX_AGE = int(st.secrets.get("KIDS_MAX_AGE", 11))
 
+# Email configuration
+EMAIL_ADDRESS = st.secrets.get("EMAIL_ADDRESS", "")
+EMAIL_APP_PASSWORD = st.secrets.get("EMAIL_APP_PASSWORD", "")
+
 supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
 
 
-# ---------------- DESIGN ----------------
+# ---------------- DESIGN / CSS ----------------
 
 st.markdown("""
 <style>
+
 @import url('https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&display=swap');
 
 .stApp {
@@ -47,9 +56,14 @@ st.markdown("""
     color: white;
 }
 
+/* Headings */
+
 h1, h2, h3 {
     font-family: 'Barlow Condensed', sans-serif;
+    color: white;
 }
+
+/* Hero section */
 
 .hero {
     background: linear-gradient(120deg,#092c23,#17503b);
@@ -70,6 +84,8 @@ h1, h2, h3 {
     color: white;
 }
 
+/* Registration fee cards */
+
 .price {
     background: #10352a;
     padding: 20px;
@@ -82,14 +98,135 @@ h1, h2, h3 {
     color: #e0f28a;
 }
 
+/* Buttons */
+
 .stButton button {
     background: #d9ed83;
     color: #10251b;
     font-weight: bold;
 }
+
+/* FORM LABELS - WHITE */
+
+.stApp [data-testid="stWidgetLabel"],
+.stApp [data-testid="stWidgetLabel"] p,
+.stApp label,
+.stApp .stMarkdown p {
+    color: #ffffff !important;
+    font-weight: 600;
+}
+
+/* Input text */
+
+.stTextInput input,
+.stNumberInput input,
+.stTextArea textarea {
+    color: #ffffff !important;
+}
+
+/* Dropdown text */
+
+.stSelectbox div[data-baseweb="select"] * {
+    color: #ffffff !important;
+}
+
+/* Dropdown options */
+
+div[data-baseweb="popover"] ul,
+div[data-baseweb="popover"] li {
+    color: #ffffff !important;
+}
+
+/* Checkbox labels */
+
+.stCheckbox label,
+.stCheckbox label p {
+    color: #ffffff !important;
+}
+
+/* File uploader */
+
+.stFileUploader label,
+.stFileUploader section,
+.stFileUploader section * {
+    color: #ffffff !important;
+}
+
+/* Number input buttons */
+
+.stNumberInput button {
+    color: #ffffff !important;
+}
+
+/* Radio buttons */
+
+.stRadio label,
+.stRadio label p {
+    color: #ffffff !important;
+}
+
+/* Sidebar */
+
+section[data-testid="stSidebar"] {
+    background: #092c23;
+}
+
+section[data-testid="stSidebar"] * {
+    color: #ffffff;
+}
+
+/* Info and warning text */
+
+.stAlert p {
+    color: white !important;
+}
+
+/* Mobile responsive styling */
+
+@media screen and (max-width: 768px) {
+
+    .hero {
+        padding: 20px 10px;
+    }
+
+    .hero h1 {
+        font-size: 42px;
+    }
+
+    .hero h2 {
+        font-size: 22px;
+    }
+
+    .hero p {
+        font-size: 15px;
+    }
+
+    .price {
+        padding: 12px 5px;
+    }
+
+    .price h2 {
+        font-size: 25px;
+    }
+
+    .price h3 {
+        font-size: 18px;
+    }
+
+    .stApp [data-testid="stWidgetLabel"],
+    .stApp [data-testid="stWidgetLabel"] p,
+    .stApp label {
+        color: #ffffff !important;
+        font-size: 14px !important;
+    }
+
+}
+
 </style>
 """, unsafe_allow_html=True)
 
+
+# ---------------- HERO SECTION ----------------
 
 st.markdown("""
 <div class="hero">
@@ -104,6 +241,7 @@ st.markdown("""
 # ---------------- HELPER FUNCTIONS ----------------
 
 def generate_registration_id():
+
     return (
         "ANPL-"
         + datetime.now().strftime("%y%m%d")
@@ -177,6 +315,8 @@ def get_player(registration_id):
     return result.data[0] if result.data else None
 
 
+# ---------------- PDF RECEIPT ----------------
+
 def generate_receipt(player):
 
     buffer = io.BytesIO()
@@ -202,6 +342,7 @@ def generate_receipt(player):
     )
 
     jersey_number = player.get("jersey_number")
+
     if jersey_number is None:
         jersey_number = ""
 
@@ -255,6 +396,115 @@ def generate_receipt(player):
     return buffer.getvalue()
 
 
+# ---------------- EMAIL CONFIRMATION ----------------
+
+def send_confirmation_email(player):
+
+    if not EMAIL_ADDRESS or not EMAIL_APP_PASSWORD:
+        raise ValueError(
+            "Email settings are missing from Streamlit Secrets."
+        )
+
+    message = EmailMessage()
+
+    registration_id = player["registration_id"]
+
+    message["Subject"] = (
+        f"ANPL 2.0 Registration Confirmed - {registration_id}"
+    )
+
+    message["From"] = f"ANPL 2.0 <{EMAIL_ADDRESS}>"
+    message["To"] = player["email"]
+
+    jersey_number = player.get("jersey_number")
+
+    if jersey_number is None:
+        jersey_number = "Not specified"
+
+    email_body = f"""
+Hello {player['full_name']},
+
+Congratulations!
+
+Your payment has been successfully verified.
+
+Your ANPL 2.0 player registration is now CONFIRMED.
+
+PLAYER REGISTRATION DETAILS
+---------------------------
+
+Registration ID: {registration_id}
+Player Name: {player['full_name']}
+Age: {player.get('age', '')}
+Gender: {player.get('gender', '')}
+Category: {player['category']}
+Playing Role: {player['playing_role']}
+Batting Style: {player.get('batting_style') or 'Not specified'}
+Bowling Style: {player.get('bowling_style') or 'Not specified'}
+Jersey Size: {player.get('jersey_size') or 'Not specified'}
+Jersey Number: {jersey_number}
+
+PAYMENT DETAILS
+---------------
+
+Registration Fee: Rs. {player['amount']}
+UPI Reference: {player.get('utr') or 'Not available'}
+Payment Status: PAID / VERIFIED
+
+Your Player QR Code and Registration Receipt
+are attached to this email.
+
+Please keep your Registration ID and QR code safe.
+Show your QR code during tournament check-in.
+
+Thank you for registering with ANPL 2.0!
+
+Regards,
+ANPL 2.0 Organising Team
+Anant Nagar Premier League
+"""
+
+    message.set_content(email_body)
+
+    # Attach player QR code
+
+    qr_data = generate_ticket_qr(registration_id)
+
+    message.add_attachment(
+        qr_data,
+        maintype="image",
+        subtype="png",
+        filename=f"{registration_id}_QR.png"
+    )
+
+    # Attach PDF receipt
+
+    receipt_data = generate_receipt(player)
+
+    message.add_attachment(
+        receipt_data,
+        maintype="application",
+        subtype="pdf",
+        filename=f"{registration_id}_receipt.pdf"
+    )
+
+    context = ssl.create_default_context()
+
+    with smtplib.SMTP_SSL(
+        "smtp.gmail.com",
+        465,
+        context=context,
+        timeout=30
+    ) as server:
+
+        server.login(
+            EMAIL_ADDRESS,
+            EMAIL_APP_PASSWORD
+        )
+
+        server.send_message(message)
+
+
 # ---------------- PAGE NAVIGATION ----------------
 
 page = st.sidebar.radio(
@@ -263,7 +513,9 @@ page = st.sidebar.radio(
 )
 
 
-# ---------------- PLAYER REGISTRATION ----------------
+# ==================================================
+# PLAYER REGISTRATION
+# ==================================================
 
 if page == "Player Registration":
 
@@ -290,25 +542,22 @@ if page == "Player Registration":
             unsafe_allow_html=True
         )
 
-    # Recover registration ID from URL after returning from UPI.
+    # Recover registration from URL
+
     registration_id = st.query_params.get("registration_id")
 
     player = get_player(registration_id) if registration_id else None
 
-    # Remove an invalid registration ID from the URL.
     if registration_id and not player:
         st.query_params.clear()
         registration_id = None
 
-    # ---------------- SHOW FORM ONLY WHEN NO ACTIVE REGISTRATION ----------------
+    # ---------------- REGISTRATION FORM ----------------
 
     if not player:
 
         st.markdown("---")
         st.subheader("Player Registration Form")
-
-        # Category is outside the form so that gender
-        # can change immediately when category changes.
 
         category = st.selectbox(
             "Category",
@@ -317,18 +566,20 @@ if page == "Player Registration":
             placeholder="Select Category"
         )
 
-        # Automatic gender for Men and Women.
-        # Kids can choose Male or Female.
+        # Automatic gender selection
 
         if category == "Men":
+
             gender = "Men"
             st.info("Gender: Men")
 
         elif category == "Women":
+
             gender = "Women"
             st.info("Gender: Women")
 
         elif category == "Kids":
+
             gender = st.selectbox(
                 "Gender",
                 ["Male", "Female"],
@@ -337,6 +588,7 @@ if page == "Player Registration":
             )
 
         else:
+
             gender = None
 
         with st.form("registration_form"):
@@ -459,6 +711,8 @@ if page == "Player Registration":
                 "REGISTER PLAYER"
             )
 
+        # ---------------- FORM VALIDATION ----------------
+
         if submit:
 
             errors = []
@@ -518,6 +772,8 @@ if page == "Player Registration":
             if category == "Kids" and not guardian:
                 errors.append("Parent/guardian consent is required.")
 
+            # Display validation errors
+
             if errors:
 
                 for error in errors:
@@ -528,9 +784,13 @@ if page == "Player Registration":
                 try:
 
                     registration_id = generate_registration_id()
+
                     amount = 600 if category == "Kids" else 800
 
-                    photo_path = upload_photo(photo, registration_id)
+                    photo_path = upload_photo(
+                        photo,
+                        registration_id
+                    )
 
                     player_data = {
                         "registration_id": registration_id,
@@ -558,11 +818,10 @@ if page == "Player Registration":
                         player_data
                     ).execute()
 
-                    # Save registration ID in URL.
-                    # This allows recovery after returning from UPI.
                     st.query_params["registration_id"] = registration_id
 
                     st.success("Registration successfully created!")
+
                     st.rerun()
 
                 except Exception as error:
@@ -570,7 +829,7 @@ if page == "Player Registration":
                     st.error("Registration could not be completed.")
                     st.caption(str(error)[:250])
 
-    # ---------------- RECOVERED REGISTRATION / PAYMENT SECTION ----------------
+    # ---------------- PAYMENT / RECOVERY ----------------
 
     else:
 
@@ -589,9 +848,22 @@ if page == "Player Registration":
         st.write("Gender:", player.get("gender", ""))
         st.write("Category:", player["category"])
         st.write("Playing Role:", player["playing_role"])
-        st.write("Batting Style:", player.get("batting_style") or "Not specified")
-        st.write("Bowling Style:", player.get("bowling_style") or "Not specified")
-        st.write("Jersey Size:", player.get("jersey_size") or "Not specified")
+
+        st.write(
+            "Batting Style:",
+            player.get("batting_style") or "Not specified"
+        )
+
+        st.write(
+            "Bowling Style:",
+            player.get("bowling_style") or "Not specified"
+        )
+
+        st.write(
+            "Jersey Size:",
+            player.get("jersey_size") or "Not specified"
+        )
+
         st.write(
             "Jersey Number:",
             player.get("jersey_number")
@@ -604,7 +876,9 @@ if page == "Player Registration":
 
         if player["payment_status"] == "paid":
 
-            st.success("Payment verified! Your registration is confirmed.")
+            st.success(
+                "Payment verified! Your registration is confirmed."
+            )
 
             ticket = generate_ticket_qr(registration_id)
 
@@ -625,6 +899,18 @@ if page == "Player Registration":
                 generate_receipt(player),
                 file_name=f"{registration_id}_receipt.pdf"
             )
+
+            if player.get("confirmation_email_sent", False):
+
+                st.success(
+                    "Your confirmation email has been sent."
+                )
+
+            else:
+
+                st.info(
+                    "Your payment is confirmed. Your email confirmation is being processed by the admin."
+                )
 
         else:
 
@@ -706,7 +992,9 @@ if page == "Player Registration":
             st.rerun()
 
 
-# ---------------- ADMIN DASHBOARD ----------------
+# ==================================================
+# ADMIN DASHBOARD
+# ==================================================
 
 elif page == "Admin Dashboard":
 
@@ -730,11 +1018,13 @@ elif page == "Admin Dashboard":
                 st.rerun()
 
             else:
+
                 st.error("Incorrect password.")
 
     else:
 
         if st.button("LOGOUT"):
+
             st.session_state.admin_logged_in = False
             st.rerun()
 
@@ -749,12 +1039,23 @@ elif page == "Admin Dashboard":
 
         if not df.empty:
 
-            paid = int((df["payment_status"] == "paid").sum())
-            pending = int((df["payment_status"] == "pending").sum())
-            submitted = int((df["payment_status"] == "submitted").sum())
+            paid = int(
+                (df["payment_status"] == "paid").sum()
+            )
+
+            pending = int(
+                (df["payment_status"] == "pending").sum()
+            )
+
+            submitted = int(
+                (df["payment_status"] == "submitted").sum()
+            )
 
             collection = int(
-                df.loc[df["payment_status"] == "paid", "amount"].sum()
+                df.loc[
+                    df["payment_status"] == "paid",
+                    "amount"
+                ].sum()
             )
 
             a, b, c, d = st.columns(4)
@@ -774,7 +1075,10 @@ elif page == "Admin Dashboard":
             view = df.copy()
 
             if status_filter != "All":
-                view = view[view["payment_status"] == status_filter]
+
+                view = view[
+                    view["payment_status"] == status_filter
+                ]
 
             if search:
 
@@ -813,36 +1117,92 @@ elif page == "Admin Dashboard":
             if player:
 
                 st.write("Player:", player["full_name"])
+                st.write("Email:", player["email"])
                 st.write("Amount:", f"₹{player['amount']}")
-                st.write("UPI UTR:", player.get("utr") or "Not submitted")
+                st.write(
+                    "UPI UTR:",
+                    player.get("utr") or "Not submitted"
+                )
                 st.write("Status:", player["payment_status"])
 
                 st.warning(
                     "Check your bank or UPI account statement before approving."
                 )
 
-                if st.button("APPROVE PAYMENT / MARK PAID"):
+                # APPROVE PAYMENT
 
-                    if not player.get("utr"):
+                if player["payment_status"] != "paid":
 
-                        st.error("No UTR submitted.")
+                    if st.button("APPROVE PAYMENT / MARK PAID"):
 
-                    else:
+                        if not player.get("utr"):
 
-                        supabase.table("registrations").update({
-                            "payment_status": "paid"
-                        }).eq(
-                            "registration_id", selected
-                        ).execute()
+                            st.error("No UTR submitted.")
 
-                        st.success("Payment approved.")
-                        st.rerun()
+                        else:
 
-                if player["payment_status"] == "paid":
+                            try:
+
+                                # Mark payment as paid
+
+                                supabase.table("registrations").update({
+                                    "payment_status": "paid"
+                                }).eq(
+                                    "registration_id", selected
+                                ).execute()
+
+                                player = get_player(selected)
+
+                                st.success(
+                                    "Payment successfully approved."
+                                )
+
+                                # Send confirmation email
+
+                                try:
+
+                                    send_confirmation_email(player)
+
+                                    supabase.table("registrations").update({
+                                        "confirmation_email_sent": True
+                                    }).eq(
+                                        "registration_id", selected
+                                    ).execute()
+
+                                    st.success(
+                                        "Confirmation email sent successfully!"
+                                    )
+
+                                except Exception as email_error:
+
+                                    st.warning(
+                                        "Payment approved, but confirmation email could not be sent."
+                                    )
+
+                                    st.caption(str(email_error)[:250])
+
+                                st.rerun()
+
+                            except Exception as error:
+
+                                st.error("Could not approve payment.")
+                                st.caption(str(error)[:250])
+
+                # PAID PLAYER DETAILS
+
+                player = get_player(selected)
+
+                if player and player["payment_status"] == "paid":
+
+                    st.success("Payment Status: PAID / VERIFIED")
 
                     ticket = generate_ticket_qr(selected)
 
-                    st.image(ticket, width=160)
+                    st.image(
+                        ticket,
+                        width=160,
+                        caption="Player Entry QR"
+                    )
 
                     st.download_button(
                         "DOWNLOAD QR",
@@ -856,12 +1216,52 @@ elif page == "Admin Dashboard":
                         file_name=f"{selected}_receipt.pdf"
                     )
 
+                    # EMAIL STATUS AND RETRY
+
+                    if player.get("confirmation_email_sent", False):
+
+                        st.success(
+                            "Confirmation email sent successfully."
+                        )
+
+                    else:
+
+                        st.warning(
+                            "Confirmation email has not been sent."
+                        )
+
+                        if st.button("RETRY CONFIRMATION EMAIL"):
+
+                            try:
+
+                                send_confirmation_email(player)
+
+                                supabase.table("registrations").update({
+                                    "confirmation_email_sent": True
+                                }).eq(
+                                    "registration_id", selected
+                                ).execute()
+
+                                st.success(
+                                    "Confirmation email sent successfully!"
+                                )
+
+                                st.rerun()
+
+                            except Exception as error:
+
+                                st.error("Email could not be sent.")
+                                st.caption(str(error)[:250])
+
         else:
 
             st.info("No registrations available yet.")
 
 
+# ---------------- FOOTER ----------------
+
 st.markdown("---")
+
 st.caption(
     "ANPL 2.0 | ANANT NAGAR PREMIER LEAGUE"
 )
