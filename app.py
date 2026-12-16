@@ -648,14 +648,14 @@ if page == "Player Registration":
             bowling = st.selectbox(
                 "Bowling Style",
                 [
-                    "Right-arm fast",
-                    "Left-arm fast",
-                    "Right-arm medium",
-                    "Left-arm medium",
+                    # "Right-arm fast",
+                    # "Left-arm fast",
+                    # "Right-arm medium",
+                    # "Left-arm medium",
                     "Off-spin",
                     "Leg-spin",
-                    "Left-arm orthodox",
-                    "Left-arm chinaman",
+                    # "Left-arm orthodox",
+                    # "Left-arm chinaman",
                     "Other",
                     "Not applicable"
                 ],
