@@ -7,7 +7,7 @@ import re
 import hmac
 import secrets
 
-from datetime import date, datetime
+from datetime import datetime
 from urllib.parse import quote
 from uuid import uuid4
 from supabase import create_client
@@ -201,15 +201,21 @@ def generate_receipt(player):
         "PLAYER REGISTRATION RECEIPT"
     )
 
+    jersey_number = player.get("jersey_number")
+    if jersey_number is None:
+        jersey_number = ""
+
     fields = [
         ("Registration ID", player["registration_id"]),
         ("Player Name", player["full_name"]),
+        ("Age", player.get("age", "")),
+        ("Gender", player.get("gender", "")),
         ("Category", player["category"]),
         ("Playing Role", player["playing_role"]),
         ("Batting Style", player.get("batting_style") or ""),
         ("Bowling Style", player.get("bowling_style") or ""),
         ("Jersey Size", player.get("jersey_size") or ""),
-        ("Jersey Number", player.get("jersey_number") or ""),
+        ("Jersey Number", jersey_number),
         ("Registration Fee", f"Rs. {player['amount']}"),
         ("UPI Reference", player.get("utr") or ""),
         ("Payment Status", "PAID / VERIFIED"),
@@ -225,7 +231,7 @@ def generate_receipt(player):
         pdf.setFont("Helvetica", 10)
         pdf.drawString(220, y, str(value)[:60])
 
-        y -= 25
+        y -= 23
 
     qr = generate_ticket_qr(player["registration_id"])
 
@@ -280,7 +286,7 @@ if page == "Player Registration":
     with col3:
         st.markdown(
             f'<div class="price"><h3>KIDS</h3><h2>₹600</h2>'
-            f'<p>Age 0–{KIDS_MAX_AGE}</p></div>',
+            f'<p>Age 1–{KIDS_MAX_AGE}</p></div>',
             unsafe_allow_html=True
         )
 
@@ -301,34 +307,69 @@ if page == "Player Registration":
         st.markdown("---")
         st.subheader("Player Registration Form")
 
+        # Category is outside the form so that gender
+        # can change immediately when category changes.
+
+        category = st.selectbox(
+            "Category",
+            ["Men", "Women", "Kids"],
+            index=None,
+            placeholder="Select Category"
+        )
+
+        # Automatic gender for Men and Women.
+        # Kids can choose Male or Female.
+
+        if category == "Men":
+            gender = "Men"
+            st.info("Gender: Men")
+
+        elif category == "Women":
+            gender = "Women"
+            st.info("Gender: Women")
+
+        elif category == "Kids":
+            gender = st.selectbox(
+                "Gender",
+                ["Male", "Female"],
+                index=None,
+                placeholder="Select Gender"
+            )
+
+        else:
+            gender = None
+
         with st.form("registration_form"):
 
             col1, col2 = st.columns(2)
 
             with col1:
 
-                name = st.text_input("Full Name")
-                email = st.text_input("Email")
-                mobile = st.text_input("Mobile Number")
+                name = st.text_input(
+                    "Full Name",
+                    placeholder="Enter full name"
+                )
 
-                dob = st.date_input(
-                    "Date of Birth",
-                    min_value=date(1940, 1, 1),
-                    max_value=date.today(),
-                    value=date(2000, 1, 1)
+                email = st.text_input(
+                    "Email",
+                    placeholder="Enter email address"
+                )
+
+                mobile = st.text_input(
+                    "Mobile Number",
+                    placeholder="Enter mobile number"
+                )
+
+                age = st.number_input(
+                    "Age",
+                    min_value=1,
+                    max_value=100,
+                    value=None,
+                    step=1,
+                    placeholder="Enter age"
                 )
 
             with col2:
-
-                category = st.selectbox(
-                    "Category",
-                    ["Men", "Women", "Kids"]
-                )
-
-                gender = st.selectbox(
-                    "Gender",
-                    ["Male", "Female", "Other"]
-                )
 
                 role = st.selectbox(
                     "Playing Role",
@@ -337,12 +378,19 @@ if page == "Player Registration":
                         "Bowler",
                         "All-rounder",
                         "Wicketkeeper"
-                    ]
+                    ],
+                    index=None,
+                    placeholder="Select Playing Role"
                 )
 
                 batting = st.selectbox(
                     "Batting Style",
-                    ["Right-hand", "Left-hand", "Not specified"]
+                    [
+                        "Right-hand",
+                        "Left-hand"
+                    ],
+                    index=None,
+                    placeholder="Select Batting Style"
                 )
 
             bowling = st.selectbox(
@@ -358,24 +406,40 @@ if page == "Player Registration":
                     "Left-arm chinaman",
                     "Other",
                     "Not applicable"
-                ]
+                ],
+                index=None,
+                placeholder="Select Bowling Style"
             )
 
             col3, col4 = st.columns(2)
 
             with col3:
+
                 jersey_size = st.selectbox(
                     "Jersey Size",
-                    ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL"]
+                    [
+                        "XS",
+                        "S",
+                        "M",
+                        "L",
+                        "XL",
+                        "2XL",
+                        "3XL",
+                        "4XL"
+                    ],
+                    index=None,
+                    placeholder="Select Jersey Size"
                 )
 
             with col4:
+
                 jersey_number = st.number_input(
                     "Preferred Jersey Number",
                     min_value=0,
                     max_value=99,
-                    value=0,
-                    step=1
+                    value=None,
+                    step=1,
+                    placeholder="Enter jersey number (optional)"
                 )
 
             photo = st.file_uploader(
@@ -399,7 +463,14 @@ if page == "Player Registration":
 
             errors = []
 
-            age = (date.today() - dob).days // 365
+            if not category:
+                errors.append("Please select a category.")
+
+            if category == "Kids" and not gender:
+                errors.append("Please select gender for Kids.")
+
+            if age is None:
+                errors.append("Please enter the player's age.")
 
             if not name.strip():
                 errors.append("Enter player name.")
@@ -413,11 +484,27 @@ if page == "Player Registration":
             if not re.fullmatch(r"[6-9]\d{9}", mobile.strip()):
                 errors.append("Enter a valid Indian mobile number.")
 
-            if category == "Kids" and age > KIDS_MAX_AGE:
-                errors.append("Player does not qualify for Kids category.")
+            if age is not None and category == "Kids" and age > KIDS_MAX_AGE:
+                errors.append(
+                    f"Kids category is only for players aged {KIDS_MAX_AGE} or below."
+                )
 
-            if category != "Kids" and age <= KIDS_MAX_AGE:
-                errors.append("Select Kids category for this age.")
+            if age is not None and category in ["Men", "Women"] and age <= KIDS_MAX_AGE:
+                errors.append(
+                    f"Players aged {KIDS_MAX_AGE} or below must select Kids category."
+                )
+
+            if not role:
+                errors.append("Please select playing role.")
+
+            if not batting:
+                errors.append("Please select batting style.")
+
+            if not bowling:
+                errors.append("Please select bowling style.")
+
+            if not jersey_size:
+                errors.append("Please select jersey size.")
 
             if not photo:
                 errors.append("Upload a player photo.")
@@ -450,15 +537,18 @@ if page == "Player Registration":
                         "full_name": name.strip(),
                         "email": email.strip().lower(),
                         "mobile": mobile.strip(),
-                        "date_of_birth": dob.isoformat(),
-                        "age": age,
+                        "age": int(age),
                         "category": category,
                         "gender": gender,
                         "playing_role": role,
                         "batting_style": batting,
                         "bowling_style": bowling,
                         "jersey_size": jersey_size,
-                        "jersey_number": int(jersey_number),
+                        "jersey_number": (
+                            int(jersey_number)
+                            if jersey_number is not None
+                            else None
+                        ),
                         "photo_path": photo_path,
                         "amount": amount,
                         "payment_status": "pending"
@@ -468,8 +558,8 @@ if page == "Player Registration":
                         player_data
                     ).execute()
 
-                    # Save registration ID in the URL.
-                    # This survives a Streamlit rerun or browser return.
+                    # Save registration ID in URL.
+                    # This allows recovery after returning from UPI.
                     st.query_params["registration_id"] = registration_id
 
                     st.success("Registration successfully created!")
@@ -489,16 +579,25 @@ if page == "Player Registration":
         st.markdown("---")
         st.subheader("Your Registration Details")
 
-        st.success("Your registration is saved. You do not need to fill the form again.")
+        st.success(
+            "Your registration is saved. You do not need to fill the form again."
+        )
 
         st.write("Registration ID:", registration_id)
         st.write("Player Name:", player["full_name"])
+        st.write("Age:", player.get("age", ""))
+        st.write("Gender:", player.get("gender", ""))
         st.write("Category:", player["category"])
         st.write("Playing Role:", player["playing_role"])
         st.write("Batting Style:", player.get("batting_style") or "Not specified")
         st.write("Bowling Style:", player.get("bowling_style") or "Not specified")
         st.write("Jersey Size:", player.get("jersey_size") or "Not specified")
-        st.write("Jersey Number:", player.get("jersey_number") or "Not specified")
+        st.write(
+            "Jersey Number:",
+            player.get("jersey_number")
+            if player.get("jersey_number") is not None
+            else "Not specified"
+        )
 
         st.markdown("---")
         st.subheader("Payment Information")
