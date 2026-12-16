@@ -163,6 +163,9 @@ def upload_photo(photo, registration_id):
 
 def get_player(registration_id):
 
+    if not registration_id:
+        return None
+
     result = (
         supabase.table("registrations")
         .select("*")
@@ -177,7 +180,6 @@ def get_player(registration_id):
 def generate_receipt(player):
 
     buffer = io.BytesIO()
-
     pdf = canvas.Canvas(buffer, pagesize=A4)
 
     width, height = A4
@@ -204,8 +206,12 @@ def generate_receipt(player):
         ("Player Name", player["full_name"]),
         ("Category", player["category"]),
         ("Playing Role", player["playing_role"]),
+        ("Batting Style", player.get("batting_style") or ""),
+        ("Bowling Style", player.get("bowling_style") or ""),
+        ("Jersey Size", player.get("jersey_size") or ""),
+        ("Jersey Number", player.get("jersey_number") or ""),
         ("Registration Fee", f"Rs. {player['amount']}"),
-        ("UPI Reference", player.get("utr", "")),
+        ("UPI Reference", player.get("utr") or ""),
         ("Payment Status", "PAID / VERIFIED"),
     ]
 
@@ -213,44 +219,45 @@ def generate_receipt(player):
 
     for label, value in fields:
 
-        pdf.setFont("Helvetica-Bold", 11)
+        pdf.setFont("Helvetica-Bold", 10)
         pdf.drawString(65, y, label)
 
-        pdf.setFont("Helvetica", 11)
+        pdf.setFont("Helvetica", 10)
         pdf.drawString(220, y, str(value)[:60])
 
-        y -= 30
+        y -= 25
 
     qr = generate_ticket_qr(player["registration_id"])
 
     pdf.drawImage(
         ImageReader(io.BytesIO(qr)),
         width - 190,
-        100,
+        80,
         width=110,
         height=110
     )
 
     pdf.setFont("Helvetica", 9)
     pdf.drawString(
-        65, 120,
+        65, 100,
         "Please show your QR code at tournament check-in."
     )
 
     pdf.save()
-
     buffer.seek(0)
 
     return buffer.getvalue()
 
 
-# ---------------- REGISTRATION PAGE ----------------
+# ---------------- PAGE NAVIGATION ----------------
 
 page = st.sidebar.radio(
     "ANPL 2.0 MENU",
     ["Player Registration", "Admin Dashboard"]
 )
 
+
+# ---------------- PLAYER REGISTRATION ----------------
 
 if page == "Player Registration":
 
@@ -277,175 +284,252 @@ if page == "Player Registration":
             unsafe_allow_html=True
         )
 
-    st.markdown("---")
-    st.subheader("Player Registration Form")
+    # Recover registration ID from URL after returning from UPI.
+    registration_id = st.query_params.get("registration_id")
 
-    with st.form("registration_form"):
+    player = get_player(registration_id) if registration_id else None
 
-        col1, col2 = st.columns(2)
+    # Remove an invalid registration ID from the URL.
+    if registration_id and not player:
+        st.query_params.clear()
+        registration_id = None
 
-        with col1:
+    # ---------------- SHOW FORM ONLY WHEN NO ACTIVE REGISTRATION ----------------
 
-            name = st.text_input("Full Name")
-            email = st.text_input("Email")
-            mobile = st.text_input("Mobile Number")
-            dob = st.date_input(
-                "Date of Birth",
-                min_value=date(1940, 1, 1),
-                max_value=date.today(),
-                value=date(2000, 1, 1)
-            )
+    if not player:
 
-        with col2:
+        st.markdown("---")
+        st.subheader("Player Registration Form")
 
-            category = st.selectbox(
-                "Category",
-                ["Men", "Women", "Kids"]
-            )
+        with st.form("registration_form"):
 
-            gender = st.selectbox(
-                "Gender",
-                ["Male", "Female", "Other"]
-            )
+            col1, col2 = st.columns(2)
 
-            role = st.selectbox(
-                "Playing Role",
+            with col1:
+
+                name = st.text_input("Full Name")
+                email = st.text_input("Email")
+                mobile = st.text_input("Mobile Number")
+
+                dob = st.date_input(
+                    "Date of Birth",
+                    min_value=date(1940, 1, 1),
+                    max_value=date.today(),
+                    value=date(2000, 1, 1)
+                )
+
+            with col2:
+
+                category = st.selectbox(
+                    "Category",
+                    ["Men", "Women", "Kids"]
+                )
+
+                gender = st.selectbox(
+                    "Gender",
+                    ["Male", "Female", "Other"]
+                )
+
+                role = st.selectbox(
+                    "Playing Role",
+                    [
+                        "Batsman",
+                        "Bowler",
+                        "All-rounder",
+                        "Wicketkeeper"
+                    ]
+                )
+
+                batting = st.selectbox(
+                    "Batting Style",
+                    ["Right-hand", "Left-hand", "Not specified"]
+                )
+
+            bowling = st.selectbox(
+                "Bowling Style",
                 [
-                    "Batsman",
-                    "Bowler",
-                    "All-rounder",
-                    "Wicketkeeper"
+                    "Right-arm fast",
+                    "Left-arm fast",
+                    "Right-arm medium",
+                    "Left-arm medium",
+                    "Off-spin",
+                    "Leg-spin",
+                    "Left-arm orthodox",
+                    "Left-arm chinaman",
+                    "Other",
+                    "Not applicable"
                 ]
             )
 
-            batting = st.selectbox(
-                "Batting Style",
-                ["Right-hand", "Left-hand", "Not specified"]
+            col3, col4 = st.columns(2)
+
+            with col3:
+                jersey_size = st.selectbox(
+                    "Jersey Size",
+                    ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL"]
+                )
+
+            with col4:
+                jersey_number = st.number_input(
+                    "Preferred Jersey Number",
+                    min_value=0,
+                    max_value=99,
+                    value=0,
+                    step=1
+                )
+
+            photo = st.file_uploader(
+                "Upload Player Photo",
+                type=["jpg", "jpeg", "png"]
             )
 
-        photo = st.file_uploader(
-            "Upload Player Photo",
-            type=["jpg", "jpeg", "png"]
-        )
+            declaration = st.checkbox(
+                "I confirm that the information provided is correct."
+            )
 
-        declaration = st.checkbox(
-            "I confirm that the information provided is correct."
-        )
+            guardian = st.checkbox(
+                "Parent/guardian consent provided (required for Kids)."
+            )
 
-        guardian = st.checkbox(
-            "Parent/guardian consent provided (required for Kids)."
-        )
+            submit = st.form_submit_button(
+                "REGISTER PLAYER"
+            )
 
-        submit = st.form_submit_button(
-            "REGISTER PLAYER"
-        )
+        if submit:
 
-    if submit:
+            errors = []
 
-        errors = []
+            age = (date.today() - dob).days // 365
 
-        age = (date.today() - dob).days // 365
+            if not name.strip():
+                errors.append("Enter player name.")
 
-        if not name.strip():
-            errors.append("Enter player name.")
+            if not re.fullmatch(
+                r"[^@\s]+@[^@\s]+\.[^@\s]+",
+                email.strip()
+            ):
+                errors.append("Enter a valid email.")
 
-        if not re.fullmatch(
-            r"[^@\s]+@[^@\s]+\.[^@\s]+",
-            email.strip()
-        ):
-            errors.append("Enter a valid email.")
+            if not re.fullmatch(r"[6-9]\d{9}", mobile.strip()):
+                errors.append("Enter a valid Indian mobile number.")
 
-        if not re.fullmatch(r"[6-9]\d{9}", mobile.strip()):
-            errors.append("Enter a valid Indian mobile number.")
+            if category == "Kids" and age > KIDS_MAX_AGE:
+                errors.append("Player does not qualify for Kids category.")
 
-        if category == "Kids" and age > KIDS_MAX_AGE:
-            errors.append("Player does not qualify for Kids category.")
+            if category != "Kids" and age <= KIDS_MAX_AGE:
+                errors.append("Select Kids category for this age.")
 
-        if category != "Kids" and age <= KIDS_MAX_AGE:
-            errors.append("Select Kids category for this age.")
+            if not photo:
+                errors.append("Upload a player photo.")
 
-        if not photo:
-            errors.append("Upload a player photo.")
+            elif photo.size > 5 * 1024 * 1024:
+                errors.append("Photo must be below 5 MB.")
 
-        elif photo.size > 5 * 1024 * 1024:
-            errors.append("Photo must be below 5 MB.")
+            if not declaration:
+                errors.append("Please accept the declaration.")
 
-        if not declaration:
-            errors.append("Please accept the declaration.")
+            if category == "Kids" and not guardian:
+                errors.append("Parent/guardian consent is required.")
 
-        if category == "Kids" and not guardian:
-            errors.append("Parent/guardian consent is required.")
+            if errors:
 
-        if errors:
+                for error in errors:
+                    st.error(error)
 
-            for error in errors:
-                st.error(error)
+            else:
+
+                try:
+
+                    registration_id = generate_registration_id()
+                    amount = 600 if category == "Kids" else 800
+
+                    photo_path = upload_photo(photo, registration_id)
+
+                    player_data = {
+                        "registration_id": registration_id,
+                        "full_name": name.strip(),
+                        "email": email.strip().lower(),
+                        "mobile": mobile.strip(),
+                        "date_of_birth": dob.isoformat(),
+                        "age": age,
+                        "category": category,
+                        "gender": gender,
+                        "playing_role": role,
+                        "batting_style": batting,
+                        "bowling_style": bowling,
+                        "jersey_size": jersey_size,
+                        "jersey_number": int(jersey_number),
+                        "photo_path": photo_path,
+                        "amount": amount,
+                        "payment_status": "pending"
+                    }
+
+                    supabase.table("registrations").insert(
+                        player_data
+                    ).execute()
+
+                    # Save registration ID in the URL.
+                    # This survives a Streamlit rerun or browser return.
+                    st.query_params["registration_id"] = registration_id
+
+                    st.success("Registration successfully created!")
+                    st.rerun()
+
+                except Exception as error:
+
+                    st.error("Registration could not be completed.")
+                    st.caption(str(error)[:250])
+
+    # ---------------- RECOVERED REGISTRATION / PAYMENT SECTION ----------------
+
+    else:
+
+        registration_id = player["registration_id"]
+
+        st.markdown("---")
+        st.subheader("Your Registration Details")
+
+        st.success("Your registration is saved. You do not need to fill the form again.")
+
+        st.write("Registration ID:", registration_id)
+        st.write("Player Name:", player["full_name"])
+        st.write("Category:", player["category"])
+        st.write("Playing Role:", player["playing_role"])
+        st.write("Batting Style:", player.get("batting_style") or "Not specified")
+        st.write("Bowling Style:", player.get("bowling_style") or "Not specified")
+        st.write("Jersey Size:", player.get("jersey_size") or "Not specified")
+        st.write("Jersey Number:", player.get("jersey_number") or "Not specified")
+
+        st.markdown("---")
+        st.subheader("Payment Information")
+
+        if player["payment_status"] == "paid":
+
+            st.success("Payment verified! Your registration is confirmed.")
+
+            ticket = generate_ticket_qr(registration_id)
+
+            st.image(
+                ticket,
+                width=180,
+                caption="ANPL 2.0 Entry QR"
+            )
+
+            st.download_button(
+                "DOWNLOAD PLAYER QR",
+                ticket,
+                file_name=f"{registration_id}_QR.png"
+            )
+
+            st.download_button(
+                "DOWNLOAD PAYMENT RECEIPT",
+                generate_receipt(player),
+                file_name=f"{registration_id}_receipt.pdf"
+            )
 
         else:
 
-            try:
-
-                registration_id = generate_registration_id()
-
-                amount = 600 if category == "Kids" else 800
-
-                photo_path = upload_photo(
-                    photo,
-                    registration_id
-                )
-
-                player = {
-                    "registration_id": registration_id,
-                    "full_name": name.strip(),
-                    "email": email.strip().lower(),
-                    "mobile": mobile.strip(),
-                    "date_of_birth": dob.isoformat(),
-                    "age": age,
-                    "category": category,
-                    "gender": gender,
-                    "playing_role": role,
-                    "batting_style": batting,
-                    "photo_path": photo_path,
-                    "amount": amount,
-                    "payment_status": "pending"
-                }
-
-                supabase.table("registrations").insert(
-                    player
-                ).execute()
-
-                st.session_state["registration_id"] = registration_id
-
-                st.success(
-                    f"Registration created: {registration_id}"
-                )
-
-            except Exception as error:
-
-                st.error("Registration could not be completed.")
-                st.caption(str(error)[:250])
-
-
-    # ---------------- UPI PAYMENT SECTION ----------------
-
-    registration_id = st.session_state.get("registration_id")
-
-    if registration_id:
-
-        player = get_player(registration_id)
-
-        if player:
-
-            st.markdown("---")
-            st.subheader("Complete Your Registration Payment")
-
-            st.write("Registration ID:", registration_id)
-
-            st.write(
-                "Amount:",
-                f"₹{player['amount']}"
-            )
-
+            st.write("Amount:", f"₹{player['amount']}")
             st.write("Payee:", PAYEE_NAME)
             st.write("UPI ID:", UPI_ID)
 
@@ -467,14 +551,14 @@ if page == "Player Registration":
             )
 
             st.info(
-                "After payment, enter the UPI transaction reference "
-                "number (UTR) below."
+                "After payment, return to this page and submit your UPI transaction reference number."
             )
 
             with st.form("utr_form"):
 
                 utr = st.text_input(
-                    "UPI Transaction Reference / UTR"
+                    "UPI Transaction Reference / UTR",
+                    value=player.get("utr") or ""
                 )
 
                 submit_utr = st.form_submit_button(
@@ -489,44 +573,38 @@ if page == "Player Registration":
 
                 else:
 
-                    supabase.table("registrations").update({
-                        "utr": utr.strip(),
-                        "payment_status": "submitted"
-                    }).eq(
-                        "registration_id", registration_id
-                    ).execute()
+                    try:
 
-                    st.success(
-                        "Payment reference submitted. "
-                        "Awaiting admin verification."
-                    )
+                        supabase.table("registrations").update({
+                            "utr": utr.strip(),
+                            "payment_status": "submitted"
+                        }).eq(
+                            "registration_id", registration_id
+                        ).execute()
 
-            # Refresh the payment status from the database.
-            player = get_player(registration_id)
+                        st.success(
+                            "Payment reference submitted. Awaiting admin verification."
+                        )
 
-            if player and player["payment_status"] == "paid":
+                        st.rerun()
 
-                st.success("Payment verified! Registration confirmed.")
+                    except Exception as error:
 
-                ticket = generate_ticket_qr(registration_id)
+                        st.error("Could not submit payment reference.")
+                        st.caption(str(error)[:250])
 
-                st.image(
-                    ticket,
-                    width=180,
-                    caption="ANPL 2.0 Entry QR"
+            if player["payment_status"] == "submitted":
+
+                st.warning(
+                    "Your payment reference has been submitted and is awaiting admin verification."
                 )
 
-                st.download_button(
-                    "DOWNLOAD PLAYER QR",
-                    ticket,
-                    file_name=f"{registration_id}_QR.png"
-                )
+        st.markdown("---")
 
-                st.download_button(
-                    "DOWNLOAD PAYMENT RECEIPT",
-                    generate_receipt(player),
-                    file_name=f"{registration_id}_receipt.pdf"
-                )
+        if st.button("START A NEW REGISTRATION"):
+
+            st.query_params.clear()
+            st.rerun()
 
 
 # ---------------- ADMIN DASHBOARD ----------------
@@ -597,10 +675,7 @@ elif page == "Admin Dashboard":
             view = df.copy()
 
             if status_filter != "All":
-
-                view = view[
-                    view["payment_status"] == status_filter
-                ]
+                view = view[view["payment_status"] == status_filter]
 
             if search:
 
